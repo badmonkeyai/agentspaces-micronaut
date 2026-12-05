@@ -20,7 +20,7 @@ import ai.badmonkey.agentspaces.api.spi.Embedder;
 import ai.badmonkey.agentspaces.langchain4j.embed.LangChain4jEmbedder;
 import ai.badmonkey.agentspaces.langchain4j.memory.ConversationIdResolver;
 import ai.badmonkey.agentspaces.langchain4j.memory.FleetChatMemoryProvider;
-import ai.badmonkey.agentspaces.langchain4j.memory.SpaceChatMemoryStore;
+import ai.badmonkey.agentspaces.langchain4j.memory.SpaceSessionStore;
 import ai.badmonkey.agentspaces.langchain4j.model.FleetChatModel;
 import ai.badmonkey.agentspaces.langchain4j.model.FleetStreamingChatModel;
 import ai.badmonkey.agentspaces.langchain4j.model.ModelCatalog;
@@ -120,11 +120,13 @@ public class LangChain4jFactory {
     @Singleton
     @Named("fleet")
     @Requires(property = "agentspaces.micronaut.langchain4j.memory.enabled", value = "true")
-    public SpaceChatMemoryStore spaceChatMemoryStore(FleetContext fleet, LangChain4jSettings settings) {
+    public SpaceSessionStore spaceSessionStore(FleetContext fleet, LangChain4jSettings settings) {
+        // The session log Spring AI's peers keep too (srad/agentspaces-springai-agent.md SAA-M-06); it reads a
+        // 0.7.0 conversation from its ConversationSnapshot once.
         LangChain4jSettings.Memory memory = settings.getMemory();
-        return new SpaceChatMemoryStore(
+        return new SpaceSessionStore(
                 fleet.requiredSpace(memory.getSpace(), "agentspaces.micronaut.langchain4j.memory.space"),
-                memory.getTtl());
+                memory.getTtl(), memory.getMaxMessages(), null);
     }
 
     @Singleton
@@ -136,7 +138,7 @@ public class LangChain4jFactory {
     @Singleton
     @Named("fleet")
     @Requires(property = "agentspaces.micronaut.langchain4j.memory.enabled", value = "true")
-    public FleetChatMemoryProvider fleetChatMemoryProvider(@Named("fleet") SpaceChatMemoryStore store,
+    public FleetChatMemoryProvider fleetChatMemoryProvider(@Named("fleet") SpaceSessionStore store,
                                                            ConversationIdResolver resolver,
                                                            LangChain4jSettings settings) {
         return new FleetChatMemoryProvider(store, resolver, settings.getMemory().getMaxMessages());

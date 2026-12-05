@@ -18,7 +18,7 @@ package ai.badmonkey.agentspaces.micronaut.langchain4j;
 import ai.badmonkey.agentspaces.common.codec.CborCodec;
 import ai.badmonkey.agentspaces.micronaut.FleetContext;
 import ai.badmonkey.agentspaces.langchain4j.memory.FleetChatMemoryProvider;
-import ai.badmonkey.agentspaces.langchain4j.memory.SpaceChatMemoryStore;
+import ai.badmonkey.agentspaces.langchain4j.memory.SpaceSessionStore;
 import ai.badmonkey.agentspaces.langchain4j.model.WireMapping;
 import ai.badmonkey.agentspaces.micronaut.langchain4j.support.Contexts;
 import ai.badmonkey.agentspaces.springai.model.wire.ConversationSnapshot;
@@ -110,19 +110,19 @@ class MemoryAndWireTest {
     }
 
     @Test
-    void theStoreKeepsOneSnapshotPerConversationAndTheProviderWindowsIt() {
+    void theStoreKeepsTheSessionLogAndTheProviderWindowsIt() {
         Map<String, Object> props = new HashMap<>(Contexts.fleet(Contexts.freePort(), 0));
         props.put("agentspaces.groups[0].spaces[3].name", "conversations");
         try (ApplicationContext ctx = Contexts.run(props, Map.of(
                 "agentspaces.micronaut.langchain4j.memory.enabled", "true",
                 "agentspaces.micronaut.langchain4j.memory.conversation-id", "explicit"))) {
-            SpaceChatMemoryStore store = ctx.getBean(SpaceChatMemoryStore.class);
+            SpaceSessionStore store = ctx.getBean(SpaceSessionStore.class);
             store.updateMessages("conv-1", List.of(UserMessage.from("one")));
             store.updateMessages("conv-1", List.of(UserMessage.from("one"), AiMessage.from("two")));
             assertThat(store.getMessages("conv-1")).hasSize(2);
-            assertThat(store.latest("conv-1")).hasValueSatisfying(s -> assertThat(s.version()).isEqualTo(2));
+            assertThat(store.events("conv-1")).extracting(e -> e.seq()).containsExactly(1L, 2L);
             assertThat(ctx.getBean(FleetContext.class).group().space("conversations")
-                    .readAll(ai.badmonkey.agentspaces.api.space.Template.of(ConversationSnapshot.class), 100)).hasSize(1);
+                    .readAll(ai.badmonkey.agentspaces.api.space.Template.of(ConversationSnapshot.class), 100)).isEmpty();
 
             ChatMemory memory = ctx.getBean(FleetChatMemoryProvider.class).get("conv-1");
             assertThat(memory.messages()).hasSize(2);

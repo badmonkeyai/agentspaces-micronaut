@@ -97,6 +97,40 @@ class ModelServiceFlowTest {
         }
     }
 
+    /**
+     * W2 through Micronaut's wiring (spring-ai-2.md §10.4): an earlier answer's thinking and signature reach the
+     * server peer's model in the history, and the new answer's come back to the caller.
+     */
+    @Test
+    @Timeout(180)
+    void thinkingAndItsSignatureCrossTheModelService() throws Exception {
+        String signature = ai.badmonkey.agentspaces.langchain4j.model.WireMapping.PAYLOAD_PREFIX + "anthropic.signature";
+        int seedPort = Contexts.freePort();
+        try (ApplicationContext server = Contexts.run(withModelSpace(Contexts.fleet(seedPort, 0)), Map.of(
+                     "test.app", "thinker",
+                     "agentspaces.micronaut.langchain4j.model-server.enabled", "true"));
+             ApplicationContext client = Contexts.run(withModelSpace(Contexts.fleet(Contexts.freePort(), seedPort)), Map.of(
+                     "agentspaces.micronaut.langchain4j.model-client.enabled", "true",
+                     "agentspaces.micronaut.langchain4j.model-client.model", "scripted"))) {
+            dev.langchain4j.data.message.AiMessage earlier = dev.langchain4j.data.message.AiMessage.builder()
+                    .text("Rail looks best").thinking("comparing fares").attributes(Map.of(signature, "sig-0")).build();
+            ChatResponse response = client.getBean(ChatModel.class).chat(ChatRequest.builder().messages(
+                    UserMessage.from("which way?"), earlier, UserMessage.from("and now?")).build());
+            assertThat(response.aiMessage().thinking()).isEqualTo("weighing rail");
+            assertThat(response.aiMessage().attributes()).containsEntry(signature, "sig-1");
+
+            List<dev.langchain4j.data.message.ChatMessage> received = server.getBean(
+                    ai.badmonkey.agentspaces.micronaut.langchain4j.support.ScriptedChatModel.class).requests().get(0)
+                    .messages();
+            assertThat(received).filteredOn(dev.langchain4j.data.message.AiMessage.class::isInstance).singleElement()
+                    .satisfies(m -> {
+                        dev.langchain4j.data.message.AiMessage ai = (dev.langchain4j.data.message.AiMessage) m;
+                        assertThat(ai.thinking()).isEqualTo("comparing fares");
+                        assertThat(ai.attributes()).containsEntry(signature, "sig-0");
+                    });
+        }
+    }
+
     @Test
     void theModelServiceIsOffByDefault() {
         try (ApplicationContext ctx = Contexts.run(Contexts.fleet(Contexts.freePort(), 0), Map.of())) {

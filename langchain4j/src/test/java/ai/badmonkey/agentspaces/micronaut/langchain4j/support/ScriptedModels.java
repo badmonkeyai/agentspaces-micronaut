@@ -87,6 +87,17 @@ public class ScriptedModels {
         return new ScriptedChatModel("scripted").thenText("served by the fleet");
     }
 
+    /** A server peer's model that thinks: its answer carries thinking and a provider signature (W2). */
+    @Singleton
+    @Named("scripted")
+    @Requires(property = "test.app", value = "thinker")
+    public ScriptedChatModel thinkerModel() {
+        return new ScriptedChatModel("scripted").then(request -> AiMessage.builder().text("Take the ICE 578")
+                .thinking("weighing rail").attributes(java.util.Map.of(
+                        ai.badmonkey.agentspaces.langchain4j.model.WireMapping.PAYLOAD_PREFIX + "anthropic.signature",
+                        "sig-1")).build());
+    }
+
     /** The server's streaming twin, under the same bean name. */
     @Singleton
     @Named("scripted")
