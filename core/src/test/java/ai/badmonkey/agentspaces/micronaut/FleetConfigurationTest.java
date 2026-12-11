@@ -163,6 +163,13 @@ class FleetConfigurationTest {
         AgentSpacesProperties p = FleetConfiguration.bind(cleaned);
         assertThat(p.getFlows().isReconcile()).isTrue();
         assertThat(p.getRules().isGate()).isTrue();
+        // srad/springai-callback-updates.md SCU-R-01: the required books bind from a Micronaut tree
+        Map<String, Object> rules = new java.util.LinkedHashMap<>(Map.of("gate", "true",
+                "require", new java.util.LinkedHashMap<>(Map.of("refunds", List.of("ai.example.Refund", "Payout")))));
+        Map<String, Object> withRules = new java.util.LinkedHashMap<>(cleaned);
+        withRules.put("rules", rules);
+        assertThat(FleetConfiguration.bind(withRules).getRules().getRequire())
+                .containsEntry("refunds", List.of("ai.example.Refund", "Payout"));
         assertThat(p.getSecurity().getProfile()).isEqualTo("dev-local");
         assertThat(p.getTickMillis()).isEqualTo(150);
         // a typo the environment did not produce still surfaces

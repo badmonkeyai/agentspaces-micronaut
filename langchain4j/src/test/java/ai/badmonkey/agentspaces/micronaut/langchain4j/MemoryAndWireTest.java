@@ -22,6 +22,10 @@ import ai.badmonkey.agentspaces.langchain4j.memory.SpaceSessionStore;
 import ai.badmonkey.agentspaces.langchain4j.model.WireMapping;
 import ai.badmonkey.agentspaces.micronaut.langchain4j.support.Contexts;
 import ai.badmonkey.agentspaces.springai.model.wire.ConversationSnapshot;
+import ai.badmonkey.agentspaces.springai.model.wire.ModelRequest;
+import ai.badmonkey.agentspaces.springai.model.wire.ModelResponse;
+import ai.badmonkey.agentspaces.springai.model.wire.SessionEventRecord;
+import ai.badmonkey.agentspaces.springai.model.wire.WirePart;
 import ai.badmonkey.agentspaces.springai.model.wire.WireMessage;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -107,6 +111,63 @@ class MemoryAndWireTest {
         assertThat(user.contents()).hasSize(2); // the text and the golden image
         assertThat(WireMapping.toWire(user).media()).singleElement()
                 .satisfies(m -> assertThat(m.mimeType()).isEqualTo("image/png"));
+    }
+
+    /**
+     * The W2 vectors (srad/agentspaces-springai-agent.md §10.15, after spring-ai-2.md §10.4): the 0.8.0 request,
+     * response and session event, whose assistant message carries a reasoning part with its summary and provider
+     * signature beside a tool call, read through this module's wiring as LangChain4j messages and back.
+     */
+    @Test
+    void theW2GoldenVectorsReadAsLangChain4jMessagesAndBack() throws Exception {
+        Properties golden = new Properties();
+        try (InputStream in = getClass().getResourceAsStream("/wire-golden.properties")) {
+            assertThat(in).as("golden vectors on the test classpath").isNotNull();
+            golden.load(in);
+        }
+        CborCodec codec = CborCodec.defaultCodec();
+        String signature = WireMapping.PAYLOAD_PREFIX + "anthropic.signature";
+
+        ModelRequest request = codec.fromBytes(HexFormat.of().parseHex(golden.getProperty("ModelRequest")),
+                ModelRequest.class);
+        List<ChatMessage> history = WireMapping.fromWire(request.messages());
+        assertThat(history).extracting(m -> m.getClass().getSimpleName())
+                .containsExactly("UserMessage", "AiMessage", "ToolExecutionResultMessage");
+        AiMessage assistant = (AiMessage) history.get(1);
+        assertThat(assistant.thinking()).isEqualTo("price the order first");
+        assertThat(assistant.attributes()).containsEntry(signature, "sig-abc")
+                .containsEntry(WireMapping.SUMMARY, "pricing");
+        assertThat(assistant.toolExecutionRequests()).singleElement()
+                .satisfies(call -> assertThat(call.name()).isEqualTo("fleet_pricer"));
+        ToolExecutionResultMessage result = (ToolExecutionResultMessage) history.get(2);
+        assertThat(result.text()).isEqualTo("{\"total\":28.5}");
+        // not an error: LangChain4j's own builders leave the flag unset (null), and it goes back as false
+        assertThat(result.isError()).isNotEqualTo(Boolean.TRUE);
+        assertThat(WireMapping.toWire(result).toolResponses().get(0).isError()).isFalse();
+
+        // Back to the wire, the reasoning part keeps its text, summary and signature.
+        WireMessage again = WireMapping.toWire(assistant);
+        WireMessage original = request.messages().get(1);
+        assertThat(again.parts()).filteredOn(p -> WirePart.REASONING.equals(p.kind())).singleElement()
+                .satisfies(p -> {
+                    WirePart golden0 = original.parts().get(0);
+                    assertThat(p.text()).isEqualTo(golden0.text());
+                    assertThat(p.summary()).isEqualTo(golden0.summary());
+                    assertThat(p.payload()).isEqualTo(golden0.payload());
+                });
+
+        ModelResponse response = codec.fromBytes(HexFormat.of().parseHex(golden.getProperty("ModelResponse")),
+                ModelResponse.class);
+        AiMessage answered = WireMapping.toResponse(response.generations(), response.usage(), response.model(),
+                response.requestId()).aiMessage();
+        assertThat(answered.thinking()).isEqualTo("price the order first");
+        assertThat(answered.attributes()).containsEntry(signature, "sig-abc");
+
+        SessionEventRecord event = codec.fromBytes(
+                HexFormat.of().parseHex(golden.getProperty("SessionEventRecord_message")), SessionEventRecord.class);
+        AiMessage logged = (AiMessage) WireMapping.fromWire(event.message());
+        assertThat(logged.thinking()).isEqualTo("price the order first");
+        assertThat(logged.attributes()).containsEntry(signature, "sig-abc");
     }
 
     @Test

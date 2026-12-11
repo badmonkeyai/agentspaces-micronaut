@@ -4,6 +4,9 @@ What changed in the Micronaut integration, newest first. The Java core's history
 
 ## Unreleased
 
+- `MemoryAndWireTest` reads the 0.8.0 (W2) golden request, response and session event through this module's wiring: reasoning, summary, signature and tool call intact both ways.
+
+- **Message parts.** Thinking and a provider signature cross the fleet model service through Micronaut's LangChain4j wiring (`ModelServiceFlowTest`), with the mapping of `agentspaces-langchain4j`.
 - **Session memory.** With `agentspaces.micronaut.langchain4j.memory.enabled=true` the `@Named("fleet")` store is `SpaceSessionStore`, the session log Spring AI peers keep too (see the `agentspaces-langchain4j` changelog); it replaces the `SpaceChatMemoryStore` bean and reads a 0.7.0 conversation from its snapshot once.
 
 ## 0.7.0 (released 2026-11-28)
