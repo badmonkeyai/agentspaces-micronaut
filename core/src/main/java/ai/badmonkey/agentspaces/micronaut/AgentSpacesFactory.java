@@ -182,6 +182,38 @@ public class AgentSpacesFactory {
         return wiring.agentSpacesDirectiveGates(authorizers, spaces);
     }
 
+    /**
+     * The rule gate per group when {@code agentspaces.rules.gate=true} (ISSUE-Constraints FR-10;
+     * srad/springai-callback-updates.md SCU-R-01): eager, closed with the context. Found 2026-12-10 building the model
+     * desk: Micronaut bound {@code agentspaces.rules.*} and built no gate.
+     */
+    @io.micronaut.context.annotation.Context
+    @Bean(preDestroy = "close")
+    @Requires(property = "agentspaces.rules.gate", value = "true")
+    @Requires(missingBeans = RulesGates.class)
+    public RulesGates agentSpacesRulesGates(AgentSpacesProperties properties, AgentSpaces spaces, Authorizers authorizers,
+                                            PeerNode node, PeerIdentity identity, InstantSource clock) {
+        return new RulesGates(spaces, properties, authorizers, node, identity, clock);
+    }
+
+    /** Says so when rule books are required with no gate to require them (review finding 12). */
+    @io.micronaut.context.annotation.Context
+    @Requires(property = "agentspaces.rules.gate", notEquals = "true")
+    public RequiredBooksCheck agentSpacesRequiredBooksCheck(AgentSpacesProperties properties) {
+        return new RequiredBooksCheck(properties.getRules().getRequire().keySet());
+    }
+
+    /** Logs, once at startup, that required rule books have no gate to require them. */
+    public static final class RequiredBooksCheck {
+        RequiredBooksCheck(java.util.Set<String> books) {
+            if (!books.isEmpty()) {
+                System.getLogger(AgentSpacesFactory.class.getName()).log(System.Logger.Level.WARNING,
+                        "agentspaces.rules.require names " + books + " but agentspaces.rules.gate is not true: no gate"
+                                + " runs, so nothing is required; set agentspaces.rules.gate=true");
+            }
+        }
+    }
+
     @Singleton
     @Bean
     @Requires(missingBeans = FleetContext.class)
