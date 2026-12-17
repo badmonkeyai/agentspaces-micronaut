@@ -246,7 +246,105 @@ public class FleetConfiguration {
      */
     public static AgentSpacesProperties bind(Map<String, Object> tree) {
         // The runtime's binding: the same conversion, in the artifact every host shares.
-        return PropertiesLoader.map(withoutForeignBlocks(tree));
+        return PropertiesLoader.map(withoutForeignBlocks(withListItemsNested(tree)));
+    }
+
+    /**
+     * Nests the dotted keys of every map inside a list (srad/warrants-parity.md WP-B-01). Micronaut's environment nests
+     * a property tree only down to list items, so a group under {@code groups[0]} keeps its nested settings as dotted
+     * keys ({@code authz.mode}, {@code authz.credential-hints[0]}, {@code content-key-rotation.rotate-every}), which the
+     * strict binder refuses: a warranted group could not be configured. An indexed segment becomes a list. Maps outside
+     * lists stay as the environment nested them, so the expert overrides, whose keys are property names, are untouched
+     * (WP-B-02).
+     *
+     * @param tree the {@code agentspaces} subtree as the environment nested it
+     * @return the tree with every list item fully nested
+     */
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> withListItemsNested(Map<String, Object> tree) {
+        return (Map<String, Object>) nested(tree, false);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Object nested(Object value, boolean listItem) {
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> e : map.entrySet()) {
+                String key = String.valueOf(e.getKey());
+                Object v = nested(e.getValue(), false);
+                if (listItem && key.contains(".") && !key.startsWith("[")) {
+                    putPath(out, key.split("\\."), 0, v);
+                } else {
+                    merge(out, key, v);
+                }
+            }
+            return out;
+        }
+        if (value instanceof List<?> list) {
+            List<Object> out = new ArrayList<>(list.size());
+            for (Object item : list) {
+                out.add(nested(item, true));
+            }
+            return out;
+        }
+        return value;
+    }
+
+    private static final java.util.regex.Pattern INDEXED = java.util.regex.Pattern.compile("(.+)\\[(\\d+)]");
+
+    /** Puts {@code value} at {@code segments[at..]} under {@code into}; {@code name[i]} is element i of list {@code name}. */
+    @SuppressWarnings("unchecked")
+    private static void putPath(Map<String, Object> into, String[] segments, int at, Object value) {
+        String segment = segments[at];
+        boolean last = at == segments.length - 1;
+        java.util.regex.Matcher m = INDEXED.matcher(segment);
+        if (m.matches()) {
+            List<Object> list = into.get(m.group(1)) instanceof List<?> l ? (List<Object>) l : new ArrayList<>();
+            into.put(m.group(1), list);
+            int index = Integer.parseInt(m.group(2));
+            while (list.size() <= index) {
+                list.add(last ? null : new LinkedHashMap<String, Object>());
+            }
+            if (last) {
+                list.set(index, value);
+            } else {
+                Map<String, Object> child = list.get(index) instanceof Map<?, ?> c ? (Map<String, Object>) c : new LinkedHashMap<>();
+                list.set(index, child);
+                putPath(child, segments, at + 1, value);
+            }
+            return;
+        }
+        if (last) {
+            merge(into, segment, value);
+            return;
+        }
+        Map<String, Object> child = into.get(segment) instanceof Map<?, ?> c ? (Map<String, Object>) c : new LinkedHashMap<>();
+        into.put(segment, child);
+        putPath(child, segments, at + 1, value);
+    }
+
+    /** Merges a value into a map: maps key by key, lists element by element, anything else replaced. */
+    @SuppressWarnings("unchecked")
+    private static void merge(Map<String, Object> into, String key, Object value) {
+        Object held = into.get(key);
+        if (held instanceof Map<?, ?> a && value instanceof Map<?, ?> b) {
+            Map<String, Object> target = (Map<String, Object>) a;
+            ((Map<String, Object>) b).forEach((k, v) -> merge(target, k, v));
+        } else if (held instanceof List<?> a && value instanceof List<?> b) {
+            List<Object> target = (List<Object>) a;
+            for (int i = 0; i < b.size(); i++) {
+                Object v = b.get(i);
+                if (i < target.size() && target.get(i) instanceof Map<?, ?> t && v instanceof Map<?, ?> w) {
+                    ((Map<String, Object>) w).forEach((k, x) -> merge((Map<String, Object>) t, k, x));
+                } else if (i < target.size()) {
+                    target.set(i, v);
+                } else {
+                    target.add(v);
+                }
+            }
+        } else {
+            into.put(key, value);
+        }
     }
 
     /**

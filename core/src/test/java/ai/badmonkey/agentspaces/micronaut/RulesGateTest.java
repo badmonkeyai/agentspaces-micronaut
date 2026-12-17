@@ -49,7 +49,12 @@ class RulesGateTest {
             String group = spaces.groupNames().iterator().next();
             assertThat(spaces.group(group).binder().constraintGate()).isSameAs(gates.gate(group));
             assertThat(gates.gate(group).required()).containsKey("refunds");
-            assertThat(gates.gate(group).approvalVerifier()).isInstanceOf(HitlApprovalVerifier.class);
+            // desks and roles (srad/springai-callback-updates.md §10.16)
+            assertThat(gates.gate(group).approvalVerifier()).isInstanceOfSatisfying(
+                    ai.badmonkey.agentspaces.constraints.ApprovalVerifier.ByApprover.class, v -> {
+                        assertThat(v.desks()).isInstanceOf(HitlApprovalVerifier.class);
+                        assertThat(v.roles()).isInstanceOf(ai.badmonkey.agentspaces.connect.hitl.RoleApprovalVerifier.class);
+                    });
         }
         try (ApplicationContext ctx = ApplicationContext.run(new HashMap<>(Contexts.fleet(Contexts.freePort(), 0)))) {
             assertThat(ctx.containsBean(RulesGates.class)).isFalse();

@@ -456,6 +456,7 @@ public class LangChain4jSettings {
         private Duration chunkLease = Duration.ofMinutes(2);
         private Duration responseLease = Duration.ofMinutes(10);
         private int concurrency = 4;
+        private Card card = new Card();
 
         public boolean isEnabled() {
             return enabled;
@@ -553,9 +554,90 @@ public class LangChain4jSettings {
             this.concurrency = concurrency;
         }
 
+        public Card getCard() {
+            return card;
+        }
+
+        public void setCard(Card card) {
+            this.card = card == null ? new Card() : card;
+        }
+
         public ai.badmonkey.agentspaces.langchain4j.LangChain4jSettings.ModelServer toSettings() {
             return new ai.badmonkey.agentspaces.langchain4j.LangChain4jSettings.ModelServer(enabled, space, models, routing, prices,
                     lease, chunkInterval, chunkMaxDeltas, chunkLease, responseLease, concurrency);
+        }
+
+        /**
+         * The model server's signed {@code ModelCard}s, the parity of {@code agentspaces.springai.model-server.card.*}
+         * (srad/springai-callback-updates.md SCU-C-02): with {@code publish=true} the server publishes one card per served
+         * model, refreshes it while it takes part, withdraws it on {@code leave} and publishes it again on {@code rejoin}.
+         * Without it the server is reached by model name only.
+         */
+        @ConfigurationProperties("card")
+        public static class Card {
+            private boolean publish;
+            private Duration ttl = Duration.ofMinutes(15);
+            private List<String> tasks = new ArrayList<>(List.of("chat"));
+            private String version = "";
+            private String modality = "";
+            private String licence = "";
+            private String engine = "";
+
+            public boolean isPublish() {
+                return publish;
+            }
+
+            public void setPublish(boolean publish) {
+                this.publish = publish;
+            }
+
+            public Duration getTtl() {
+                return ttl;
+            }
+
+            public void setTtl(Duration ttl) {
+                this.ttl = ttl;
+            }
+
+            public List<String> getTasks() {
+                return tasks;
+            }
+
+            public void setTasks(List<String> tasks) {
+                this.tasks = tasks == null ? new ArrayList<>() : tasks;
+            }
+
+            public String getVersion() {
+                return version;
+            }
+
+            public void setVersion(String version) {
+                this.version = version == null ? "" : version;
+            }
+
+            public String getModality() {
+                return modality;
+            }
+
+            public void setModality(String modality) {
+                this.modality = modality == null ? "" : modality;
+            }
+
+            public String getLicence() {
+                return licence;
+            }
+
+            public void setLicence(String licence) {
+                this.licence = licence == null ? "" : licence;
+            }
+
+            public String getEngine() {
+                return engine;
+            }
+
+            public void setEngine(String engine) {
+                this.engine = engine == null ? "" : engine;
+            }
         }
     }
 

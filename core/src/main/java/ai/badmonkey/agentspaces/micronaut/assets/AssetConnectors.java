@@ -57,6 +57,13 @@ public class AssetConnectors implements FleetParticipant {
     private final String connectorName;
     private final CompositeAssetProvider composite = new CompositeAssetProvider();
     private ConnectorRuntime runtime;
+    /**
+     * srad/a2ui-remix.md D23 (§10.17), as a platform connector host does: the schema cards of the providers' typed
+     * assets, published and answered by a runtime beside the composite's, on the same peer and data space. Its assets
+     * ({@code schema.<name>@<version>~<issuer>}) are disjoint from the composite's, so the two never take each other's
+     * queries.
+     */
+    private ConnectorRuntime schemaCards;
     private boolean started;
     /** {@code agentspaces.watchdog.connector-hold-limit} (§10.35); null: no limit. */
     private final java.time.Duration holdLimit;
@@ -95,6 +102,7 @@ public class AssetConnectors implements FleetParticipant {
             ensureRunning();
         } else {
             runtime.refreshCards();
+            schemaCards.refreshCards();
         }
     }
 
@@ -109,6 +117,10 @@ public class AssetConnectors implements FleetParticipant {
                 .authorizer(fleet.authorizer())
                 .holdLimit(holdLimit); // §10.16, §10.35; unset: no limit
         runtime.start();
+        schemaCards = new ConnectorRuntime(data, group.discovery(), fleet.identity(), connectorName + "-schemas",
+                ai.badmonkey.agentspaces.connect.SchemaCards.Server.of(composite, settings.getFreshness().multipliedBy(3)),
+                group.id(), group.clock(), settings.getFreshness());
+        schemaCards.start();
         LOG.info("serving {} asset provider(s) as '{}' on space '{}'",
                 composite.providers().size(), connectorName, settings.getSpace());
     }
@@ -117,6 +129,7 @@ public class AssetConnectors implements FleetParticipant {
     public synchronized void refresh() {
         if (runtime != null) {
             runtime.refreshCards();
+            schemaCards.refreshCards();
         }
     }
 
@@ -126,6 +139,8 @@ public class AssetConnectors implements FleetParticipant {
         if (runtime != null) {
             runtime.close();
             runtime = null;
+            schemaCards.close();
+            schemaCards = null;
         }
     }
 
@@ -137,6 +152,11 @@ public class AssetConnectors implements FleetParticipant {
     /** @return the providers served, application beans and registered ones */
     public List<AssetProvider> providers() {
         return composite.providers();
+    }
+
+    /** @return the runtime that serves the typed assets' schema cards (D23), once started */
+    public synchronized Optional<ConnectorRuntime> schemaCards() {
+        return Optional.ofNullable(schemaCards);
     }
 
     /** @return the runtime, once started */

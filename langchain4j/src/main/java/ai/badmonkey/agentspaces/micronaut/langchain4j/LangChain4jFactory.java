@@ -17,6 +17,7 @@ package ai.badmonkey.agentspaces.micronaut.langchain4j;
 
 import ai.badmonkey.agentspaces.api.spi.Authorizer;
 import ai.badmonkey.agentspaces.api.spi.Embedder;
+import ai.badmonkey.agentspaces.discovery.ModelCardPublisher;
 import ai.badmonkey.agentspaces.langchain4j.embed.LangChain4jEmbedder;
 import ai.badmonkey.agentspaces.langchain4j.memory.ConversationIdResolver;
 import ai.badmonkey.agentspaces.langchain4j.memory.FleetChatMemoryProvider;
@@ -44,6 +45,8 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.embedding.EmbeddingModel;
+import io.micronaut.context.annotation.Bean;
+import io.micronaut.context.annotation.Context;
 import io.micronaut.context.annotation.Factory;
 import io.micronaut.context.annotation.Primary;
 import io.micronaut.context.annotation.Requires;
@@ -228,6 +231,31 @@ public class LangChain4jFactory {
                 catalog, router, chunking, scheduler, fleet.peerId().value(),
                 new ModelServer.Settings(server.getLease(), server.getChunkLease(), server.getResponseLease(),
                         server.getConcurrency()));
+    }
+
+    /**
+     * Publishes a signed {@code ModelCard} per served model when
+     * {@code agentspaces.micronaut.langchain4j.model-server.card.publish=true}, refreshes it while the server takes part,
+     * and ties it to the server: {@link ModelServer#leave} withdraws the cards within a gossip round and
+     * {@link ModelServer#rejoin} publishes them again (srad/springai-callback-updates.md SCU-C-02, the parity of
+     * {@code agentspaces.springai.model-server.card.publish}).
+     */
+    @Context
+    @Bean(preDestroy = "close")
+    @Requires(property = "agentspaces.micronaut.langchain4j.model-server.enabled", value = "true")
+    @Requires(property = "agentspaces.micronaut.langchain4j.model-server.card.publish", value = "true")
+    public ModelCardPublisher modelCardPublisher(FleetContext fleet, ModelServer server, LangChain4jSettings settings) {
+        LangChain4jSettings.ModelServer.Card card = settings.getModelServer().getCard();
+        if (card.getTasks().isEmpty()) {
+            throw new IllegalArgumentException("agentspaces.micronaut.langchain4j.model-server.card.tasks must name a task");
+        }
+        var group = fleet.group();
+        ModelCardPublisher publisher = new ModelCardPublisher(fleet.identity(), group.id(), group.discovery(),
+                server.models(), new ModelCardPublisher.Details(card.getTasks(), card.getVersion(), card.getModality(),
+                card.getLicence(), card.getEngine(), Map.of("upstream", "agentspaces-langchain4j ModelServer")),
+                card.getTtl(), group.clock());
+        server.cards(publisher);
+        return publisher;
     }
 
     // ---------------------------------------------------------------- L5 embeddings

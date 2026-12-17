@@ -25,16 +25,21 @@ import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.data.message.UserMessage;
+import ai.badmonkey.agentspaces.api.ad.ModelCard;
+import ai.badmonkey.agentspaces.discovery.ModelCardPublisher;
+import ai.badmonkey.agentspaces.micronaut.FleetContext;
 import io.micronaut.context.ApplicationContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -128,6 +133,45 @@ class ModelServiceFlowTest {
                         assertThat(ai.thinking()).isEqualTo("comparing fares");
                         assertThat(ai.attributes()).containsEntry(signature, "sig-0");
                     });
+        }
+    }
+
+    /**
+     * srad/springai-callback-updates.md SCU-C-02 on Micronaut (model desk G10): with {@code model-server.card.publish}
+     * the server's card reaches another peer, {@code leave} withdraws it there, and {@code rejoin} brings it back.
+     */
+    @Test
+    @Timeout(120)
+    void aPublishedCardIsWithdrawnOnLeaveAndBackOnRejoin() {
+        int seedPort = Contexts.freePort();
+        try (ApplicationContext server = Contexts.run(withModelSpace(Contexts.fleet(seedPort, 0)), Map.of(
+                     "test.app", "server",
+                     "agentspaces.micronaut.langchain4j.model-server.enabled", "true",
+                     "agentspaces.micronaut.langchain4j.model-server.card.publish", "true"));
+             ApplicationContext other = Contexts.run(withModelSpace(Contexts.fleet(Contexts.freePort(), seedPort)), Map.of())) {
+            assertThat(server.containsBean(ModelCardPublisher.class)).isTrue();
+            String serverPeer = server.getBean(FleetContext.class).peerId().value();
+            var discovery = other.getBean(FleetContext.class).group().discovery();
+            BooleanSupplier serves = () -> !discovery.find(ModelCard.class,
+                    c -> c.issuer().value().equals(serverPeer) && c.serves("chat")).isEmpty();
+            assertThat(Contexts.await(Duration.ofSeconds(30), serves)).as("the server's card on the other peer").isTrue();
+
+            ModelServer models = server.getBean(ModelServer.class);
+            models.leave(Duration.ofSeconds(5));
+            assertThat(Contexts.await(Duration.ofSeconds(30), () -> !serves.getAsBoolean()))
+                    .as("the card withdrawn on the other peer").isTrue();
+            models.rejoin();
+            assertThat(Contexts.await(Duration.ofSeconds(30), serves)).as("the card back on the other peer").isTrue();
+        }
+    }
+
+    @Test
+    void aServerPublishesNoCardsUnlessAsked() {
+        try (ApplicationContext ctx = Contexts.run(withModelSpace(Contexts.fleet(Contexts.freePort(), 0)), Map.of(
+                "test.app", "server",
+                "agentspaces.micronaut.langchain4j.model-server.enabled", "true"))) {
+            assertThat(ctx.containsBean(ModelServer.class)).isTrue();
+            assertThat(ctx.containsBean(ModelCardPublisher.class)).isFalse();
         }
     }
 

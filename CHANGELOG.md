@@ -2,8 +2,9 @@
 
 What changed in the Micronaut integration, newest first. The Java core's history is in `docs/dvit/CHANGELOG.md` of the AgentSpaces workspace.
 
-## Unreleased
+## Unreleased: 0.8.0
 
+- **Fix: `CompositeAssetProvider` forwards typed queries and invocations (srad/a2ui-remix.md §10.11, drift D1).** It overrode only `describeAssets` and `query`, so a typed asker (SPEC §6.1a) got text rows and every invocation was refused `unknown-operation`. `queryItems` and the three `invoke` forms now reach the provider that described the asset, with the signer and its key passed on. Test: `CompositeAssetProviderTest`.
 - `MemoryAndWireTest` reads the 0.8.0 (W2) golden request, response and session event through this module's wiring: reasoning, summary, signature and tool call intact both ways.
 
 - **Message parts.** Thinking and a provider signature cross the fleet model service through Micronaut's LangChain4j wiring (`ModelServiceFlowTest`), with the mapping of `agentspaces-langchain4j`.

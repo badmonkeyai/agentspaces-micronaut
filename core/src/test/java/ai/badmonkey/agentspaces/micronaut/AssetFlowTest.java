@@ -17,7 +17,10 @@ package ai.badmonkey.agentspaces.micronaut;
 
 import ai.badmonkey.agentspaces.api.ad.AssetCard;
 import ai.badmonkey.agentspaces.api.spi.Authorizer;
+import ai.badmonkey.agentspaces.connect.DataCard;
 import ai.badmonkey.agentspaces.connect.DataQueryClient;
+import ai.badmonkey.agentspaces.connect.SchemaCard;
+import ai.badmonkey.agentspaces.connect.SchemaCards;
 import ai.badmonkey.agentspaces.micronaut.assets.AssetConnectors;
 import ai.badmonkey.agentspaces.micronaut.support.Contexts;
 import io.micronaut.context.ApplicationContext;
@@ -72,6 +75,47 @@ class AssetFlowTest {
         props.remove("agentspaces.groups[0].spaces[2].settle-window-millis");
         try (ApplicationContext ctx = Contexts.run(props, Map.of())) {
             assertThat(ctx.getBean(AssetConnectors.class).runtimes()).isEmpty();
+        }
+    }
+
+    /**
+     * srad/a2ui-remix.md D23 (§10.17, owner-approved for the starters): a typed asset's data card names its schema in
+     * {@code conformsTo}, and the peer that serves it also publishes the schema card, its issuer in its id, answered by
+     * query beside the asset's runtime, so another peer resolves the schema and checks the items with no content swarm.
+     */
+    @Test
+    @Timeout(120)
+    void aTypedAssetsSchemaCardIsServedByQueryBesideIt() {
+        int seedPort = Contexts.freePort();
+        try (ApplicationContext ledger = Contexts.run(Contexts.fleet(seedPort, 0), Map.of("test.app", "typed-ledger"));
+             ApplicationContext analyst = Contexts.run(Contexts.fleet(Contexts.freePort(), seedPort), Map.of())) {
+            AssetConnectors connectors = ledger.getBean(AssetConnectors.class);
+            assertThat(connectors.runtimes()).containsOnlyKeys("assets-connector");
+            assertThat(connectors.schemaCards()).isPresent();
+
+            FleetContext fleet = analyst.getBean(FleetContext.class);
+            assertThat(Contexts.await(Duration.ofSeconds(30), () -> !fleet.group().discovery()
+                    .find(AssetCard.class, c -> "ledger.positions".equals(c.asset())).isEmpty())).isTrue();
+            AssetCard card = fleet.group().discovery().find(AssetCard.class, c -> "ledger.positions".equals(c.asset())).get(0);
+            DataCard dataCard = DataCard.of(card);
+            assertThat(dataCard.typed()).isTrue();
+            assertThat(dataCard.conformsTo()).hasSize(1);
+
+            DataQueryClient client = new DataQueryClient(fleet.group().space("data"), "analyst");
+            DataQueryClient.Fetched fetched = client.items(card, Map.of(), Duration.ofSeconds(30)).orElseThrow();
+            assertThat(fetched.result().typed()).isTrue();
+            assertThat(fetched.items()).hasSize(2);
+
+            assertThat(Contexts.await(Duration.ofSeconds(30), () -> !fleet.group().discovery()
+                    .find(AssetCard.class, c -> fetched.result().schema().shape().equals(c.shape())).isEmpty()))
+                    .as("the schema card the ledger's peer publishes").isTrue();
+            SchemaCards schemas = new SchemaCards(fleet.group().discovery(), SchemaCards.Fetcher.none(),
+                    SchemaCards.Querier.of(new DataQueryClient(fleet.group().space("data"), "schema-reader"), Duration.ofSeconds(30)));
+            SchemaCards.Resolved resolved = schemas.resolve(fetched.result().schema()).orElseThrow();
+            assertThat(resolved.card().servedByQuery()).isTrue();
+            assertThat(resolved.card().card().id()).endsWith("~" + card.issuer().value());
+            assertThat(schemas.check(fetched.result(), dataCard, card.issuer())).as("the items hold against the queried schema").isEmpty();
+            assertThat(schemas.rendering(resolved, SchemaCard.MALLI)).hasValueSatisfying(m -> assertThat(m).startsWith("[:map").contains(":lots"));
         }
     }
 }
