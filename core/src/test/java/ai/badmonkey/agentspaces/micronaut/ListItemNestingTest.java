@@ -59,6 +59,30 @@ class ListItemNestingTest {
         }
     }
 
+    /**
+     * A group given as a list of maps, as YAML gives it (found by the model desk's warranted run): Micronaut leaves the
+     * placeholders inside the list as written, and the binding resolves them as it does a top-level value.
+     */
+    @Test
+    void placeholdersInsideAListOfGroupsResolve() {
+        Map<String, Object> props = new HashMap<>();
+        props.put("agentspaces.bind", "127.0.0.1:" + Contexts.freePort());
+        props.put("modeldesk.posture", "open");
+        props.put("agentspaces.groups", List.of(Map.of(
+                "name", "it-fleet",
+                "founding", "${modeldesk.founding:micronaut-it-fleet-v1}",
+                "founding-document", "${modeldesk.founding-document:}",
+                "authz", Map.of("mode", "${modeldesk.authz:legacy}", "delegation-keys", List.of("${modeldesk.posture}")),
+                "spaces", List.of(Map.of("name", "tasks")))));
+        try (ApplicationContext ctx = ApplicationContext.run(props)) {
+            AgentSpacesProperties.Group group = ctx.getBean(AgentSpacesProperties.class).getGroups().getFirst();
+            assertThat(group.getFounding()).isEqualTo("micronaut-it-fleet-v1");
+            assertThat(group.getFoundingDocument()).as("an empty default is empty").isEmpty();
+            assertThat(group.getAuthz().getMode()).isEqualTo("legacy");
+            assertThat(group.getAuthz().getDelegationKeys()).containsExactly("open");
+        }
+    }
+
     @Test
     void onlyMapsInsideListsAreNested() {
         Map<String, Object> group = new LinkedHashMap<>();

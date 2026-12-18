@@ -154,7 +154,8 @@ public class AgentSpacesFactory {
                                    @Nullable SchemaRegistry schemas,
                                    List<BeaconLocator> locators,
                                    @Nullable BootstrapChainFactory chains,
-                                   ai.badmonkey.agentspaces.spring.Pdts pdts) {
+                                   ai.badmonkey.agentspaces.spring.Pdts pdts,
+                                   List<ai.badmonkey.agentspaces.peering.warrants.GrantSource> grantSources) {
         // Issue #16: a SchemaRegistry singleton names the spaces the wiring builds
         // and every card the binder publishes, so an application may name its
         // entry types by an ontology namespace; absent, the default rule.
@@ -165,6 +166,9 @@ public class AgentSpacesFactory {
         // host is the PdtStores bean, so the shared wiring builds every group's content
         // swarm with a tree store over that group's node store; the Micronaut Pdts
         // attaches its facade to that swarm afterwards and adopts it into the holder.
+        // srad/warrants-parity.md WP-G-01: every GrantSource bean (in @Order order) supplies this peer's own role grants
+        // for a warranted group before it joins, after the configured authz.grant, as on Spring (AZ-J-02)
+        wiring.grantSources(grantSources);
         return wiring.agentSpacesWithRegistry(properties, node, identity, authorizers, embedder,
                 clock, identities, schemas, locators,
                 chains == null ? BootstrapChainFactory.defaults() : chains, pdts);

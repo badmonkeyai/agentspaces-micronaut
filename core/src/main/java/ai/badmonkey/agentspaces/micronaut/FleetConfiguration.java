@@ -57,6 +57,7 @@ public class FleetConfiguration {
         Map<String, Object> tree = environment.getProperty("agentspaces", Map.class)
                 .map(m -> (Map<String, Object>) m).orElse(Map.of());
         tree = withExpertOverridesFrom(tree, environment.getPropertySources());
+        tree = withPlaceholdersResolved(tree, environment.getPlaceholderResolver());
         return bind(withoutEnvironmentVariants(tree, System.getenv()));
     }
 
@@ -247,6 +248,46 @@ public class FleetConfiguration {
     public static AgentSpacesProperties bind(Map<String, Object> tree) {
         // The runtime's binding: the same conversion, in the artifact every host shares.
         return PropertiesLoader.map(withoutForeignBlocks(withListItemsNested(tree)));
+    }
+
+    /**
+     * Resolves the placeholders left in the tree (srad/warrants-parity.md WP-B-01, found by the model desk's warranted
+     * run). Micronaut resolves {@code ${...}} in a value it reads by its own key, but the subtree read as one map keeps
+     * the values inside list items as written, so {@code groups[0].founding: ${modeldesk.founding:model-desk-v1}} reached
+     * the binder literally. Each string with a placeholder is resolved as Micronaut resolves a single property; one it
+     * cannot resolve is left as it is, so the binder's own error still names it.
+     *
+     * @param tree     the {@code agentspaces} subtree
+     * @param resolver the environment's placeholder resolver
+     * @return the tree with every resolvable placeholder resolved
+     */
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> withPlaceholdersResolved(Map<String, Object> tree,
+            io.micronaut.context.env.PropertyPlaceholderResolver resolver) {
+        return (Map<String, Object>) resolved(tree, resolver);
+    }
+
+    private static Object resolved(Object value, io.micronaut.context.env.PropertyPlaceholderResolver resolver) {
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            map.forEach((k, v) -> out.put(String.valueOf(k), resolved(v, resolver)));
+            return out;
+        }
+        if (value instanceof List<?> list) {
+            List<Object> out = new ArrayList<>(list.size());
+            for (Object item : list) {
+                out.add(resolved(item, resolver));
+            }
+            return out;
+        }
+        if (value instanceof String text && text.contains("${")) {
+            try {
+                return resolver.resolveRequiredPlaceholders(text);
+            } catch (RuntimeException unresolvable) {
+                return text;
+            }
+        }
+        return value;
     }
 
     /**

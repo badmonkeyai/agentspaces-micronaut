@@ -115,4 +115,35 @@ class WarrantedGroupTest {
                     .as("no wire.authz=1, no admission").isEmpty();
         }
     }
+
+    private static ai.badmonkey.agentspaces.api.warrants.RoleGrant signed(PeerIdentity signer,
+            ai.badmonkey.agentspaces.common.id.GroupId group, PeerIdentity to, List<String> roles) {
+        Instant now = Instant.now();
+        ai.badmonkey.agentspaces.api.warrants.RoleGrant unsigned = new ai.badmonkey.agentspaces.api.warrants.RoleGrant(1, group,
+                WarrantRules.peerSubject(to.peerId()), roles, 1, 1,
+                new ai.badmonkey.agentspaces.common.hlc.HlcTimestamp(now.toEpochMilli(), 0, signer.peerId().value()), now,
+                now.plus(WarrantRules.DEFAULT_GRANT_LIFETIME), signer.peerId(), signer.rawPublicKey(), null);
+        return unsigned.withSig(signer.sign(unsigned.signingBytes()));
+    }
+
+    /** srad/warrants-parity.md WP-G-01, WP-T-02: a GrantSource bean carries the peer's grants into the group. */
+    @Test
+    @Timeout(90)
+    void aGrantSourceBeanCarriesThePeersGrantsIntoTheGroup() throws Exception {
+        PeerIdentity founder = PeerIdentity.generate();
+        PeerIdentity member = PeerIdentity.generate();
+        String document = document(founder);
+        int founderPort = Contexts.freePort();
+        try (ApplicationContext f = ApplicationContext.builder().properties(warranted(founderPort, 0, document))
+                .singletons(founder).start()) {
+            AgentSpaces.GroupContext group = f.getBean(AgentSpaces.class).group("it-fleet");
+            var grant = signed(founder, group.runtime().id(), member, List.of("observer"));
+            ai.badmonkey.agentspaces.peering.warrants.GrantSource source = groupId -> List.of(grant);
+            try (ApplicationContext m = ApplicationContext.builder().properties(warranted(Contexts.freePort(), founderPort, document))
+                    .singletons(member, source).start()) {
+                assertThat(await(Duration.ofSeconds(30), () -> group.warrants().orElseThrow().roles(member.agent("app"))
+                        .contains("observer"))).as("the founder counts the grant the bean carried in the hint").isTrue();
+            }
+        }
+    }
 }
